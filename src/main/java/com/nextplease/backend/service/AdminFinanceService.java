@@ -227,9 +227,9 @@ public class AdminFinanceService {
                 left join app_users u on u.id = pr.user_id
                 where pr.status = 'PAID' and pr.provider <> 'MOCK'
                 order by coalesce(pr.paid_at, pr.created_at) desc
-                limit 40
                 """, Map.of());
-        summary.put("recentPayments", withoutTestUsers(recent, testIds, 10));
+        // Toàn bộ lượt nạp thật (đã bỏ tài khoản test), mới nhất trước.
+        summary.put("recentPayments", withoutTestUsers(recent, testIds, Integer.MAX_VALUE));
 
         List<Map<String, Object>> unpaid = jdbc.queryForList("""
                 select pr.id,
