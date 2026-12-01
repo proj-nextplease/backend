@@ -39,6 +39,7 @@ public class AdminDashboardController {
     private final com.nextplease.backend.service.SupabaseAdminService supabaseAdminService;
     private final com.nextplease.backend.service.NotificationService notificationService;
     private final com.nextplease.backend.service.AdminFinanceService adminFinanceService;
+    private final com.nextplease.backend.service.AnalyticsService analyticsService;
 
     public AdminDashboardController(
             CurrentUserService currentUserService,
@@ -46,7 +47,8 @@ public class AdminDashboardController {
             com.nextplease.backend.service.CredentialService credentialService,
             com.nextplease.backend.service.SupabaseAdminService supabaseAdminService,
             com.nextplease.backend.service.NotificationService notificationService,
-            com.nextplease.backend.service.AdminFinanceService adminFinanceService
+            com.nextplease.backend.service.AdminFinanceService adminFinanceService,
+            com.nextplease.backend.service.AnalyticsService analyticsService
     ) {
         this.currentUserService = currentUserService;
         this.jdbcTemplate = jdbcTemplate;
@@ -54,6 +56,7 @@ public class AdminDashboardController {
         this.supabaseAdminService = supabaseAdminService;
         this.notificationService = notificationService;
         this.adminFinanceService = adminFinanceService;
+        this.analyticsService = analyticsService;
     }
 
     /** Notify the post owner about an admin moderation decision (fail-soft). */
@@ -493,6 +496,16 @@ public class AdminDashboardController {
     public ApiResponse<Map<String, Object>> getFinance() {
         requireAdmin();
         return ApiResponse.success(adminFinanceService.getOverview());
+    }
+
+    /**
+     * GET /api/v1/admin/dashboard/analytics?days=7|30|90
+     * Chỉ số engagement kiểu GA4 từ sự kiện web tự ghi nhận (bảng analytics_events).
+     */
+    @GetMapping("/analytics")
+    public ApiResponse<Map<String, Object>> getAnalytics(@RequestParam(defaultValue = "30") int days) {
+        requireAdmin();
+        return ApiResponse.success(analyticsService.getOverview(days));
     }
 
     /** POST /api/v1/admin/dashboard/finance/test-accounts  body: { "email": "..." } hoặc { "userId": "..." } */

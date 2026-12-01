@@ -82,6 +82,9 @@ public class SecurityConfig {
                             // Gác bằng token bí mật ở header, không bằng JWT — xem WaitlistController.
                             .requestMatchers(HttpMethod.GET, "/api/v1/waitlist/export").permitAll()
                             .requestMatchers(HttpMethod.POST, "/api/v1/payments/payos/webhook").permitAll()
+                            // Sự kiện hành vi (tab GA4 của admin): khách chưa đăng nhập cũng được đếm,
+                            // gửi bằng sendBeacon nên không có token. Xem AnalyticsController.
+                            .requestMatchers(HttpMethod.POST, "/api/v1/analytics/events").permitAll()
                             .requestMatchers("/actuator/health").permitAll()
                             .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
                             .anyRequest().authenticated())
