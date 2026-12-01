@@ -137,6 +137,17 @@ public class CredentialService {
         log.info("[CredentialService] User {} submitted credential, experienceId={}, category={}, role={}",
                 userId, expId, req.category(), req.roleLevel());
 
+        // Nhật ký hoạt động cho admin: cùng mã với lúc thêm kinh nghiệm ở trang Portfolio
+        jdbcTemplate.update("""
+                insert into audit_logs (actor_user_id, action, entity_type, entity_id, metadata)
+                values (:userId, 'profile.experience_added', 'experience', :expId,
+                        jsonb_build_object('title', cast(:title as text), 'organization', cast(:organization as text), 'source', 'CREDENTIAL'))
+                """, new MapSqlParameterSource()
+                .addValue("userId", userId)
+                .addValue("expId", expId)
+                .addValue("title", req.position() == null ? "" : req.position().trim())
+                .addValue("organization", cleanProjectName));
+
         notificationService.notifyAdmins("EXPERIENCE_PENDING",
                 "Minh chứng mới chờ xác thực",
                 "Có kinh nghiệm \"" + req.position() + "\" vừa được nộp vào hàng chờ xác thực.",
