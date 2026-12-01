@@ -549,6 +549,8 @@ public class AdminDashboardController {
                 -- Bỏ lượt admin mở trang (mỗi lần tải trang ghi 2 dòng): chúng chiếm hết
                 -- giới hạn và đẩy hoạt động thật của người dùng ra khỏi danh sách.
                 where al.action not like 'admin.%.viewed'
+                  -- Ẩn nhật ký của tài khoản đã xoá (dòng vẫn còn trong DB)
+                  and (u.id is null or (u.status is distinct from 'DELETED' and u.deleted_at is null))
                 order by al.created_at desc
                 limit 3000
                 """, Map.of());
