@@ -164,6 +164,7 @@ public class QuestService {
                 join companies c on c.id = q.company_id
                 where q.status = 'OPEN'
                   and q.deleted_at is null
+                  and c.is_test = false
                   and (q.ends_at is null or q.ends_at > now())
                   and (:category::text is null or q.category = :category)
                   and (:keyword::text is null or lower(q.title) like :keyword or lower(q.description) like :keyword)
