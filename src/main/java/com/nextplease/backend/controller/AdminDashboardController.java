@@ -169,13 +169,13 @@ public class AdminDashboardController {
         );
 
         Integer totalCompanies = jdbcTemplate.queryForObject(
-                "select count(*) from companies where company_type = 'SME' and verification_status = 'APPROVED'",
+                "select count(*) from companies where company_type = 'SME' and verification_status = 'APPROVED' and deleted_at is null and is_test = false",
                 Map.of(),
                 Integer.class
         );
 
         Integer totalClubs = jdbcTemplate.queryForObject(
-                "select count(*) from companies where company_type = 'CLUB' and verification_status = 'APPROVED'",
+                "select count(*) from companies where company_type = 'CLUB' and verification_status = 'APPROVED' and deleted_at is null and is_test = false",
                 Map.of(),
                 Integer.class
         );
@@ -185,20 +185,20 @@ public class AdminDashboardController {
         Integer totalPendingB2b = jdbcTemplate.queryForObject(
                 "select count(*) from companies c " +
                 "join app_users u on c.owner_user_id = u.id " +
-                "where c.verification_status = 'PENDING' " +
+                "where c.verification_status = 'PENDING' and c.deleted_at is null and c.is_test = false " +
                 "  and (c.tax_code is not null or c.document_url is not null or c.representative_name is not null)",
                 Map.of(),
                 Integer.class
         );
 
         Integer totalJobs = jdbcTemplate.queryForObject(
-                "select count(*) from jobs where deleted_at is null",
+                "select count(*) from jobs where deleted_at is null and company_id not in (select id from companies where is_test)",
                 Map.of(),
                 Integer.class
         );
 
         Integer totalQuests = jdbcTemplate.queryForObject(
-                "select count(*) from quests where deleted_at is null",
+                "select count(*) from quests where deleted_at is null and company_id not in (select id from companies where is_test)",
                 Map.of(),
                 Integer.class
         );
@@ -221,7 +221,7 @@ public class AdminDashboardController {
         // Breakdown: tin tuyển dụng theo trạng thái
         Map<String, Integer> jobsByStatus = new java.util.LinkedHashMap<>();
         for (Map<String, Object> r : jdbcTemplate.queryForList(
-                "select status, count(*) as c from jobs where deleted_at is null group by status", Map.of())) {
+                "select status, count(*) as c from jobs where deleted_at is null and company_id not in (select id from companies where is_test) group by status", Map.of())) {
             jobsByStatus.put((String) r.get("status"), ((Number) r.get("c")).intValue());
         }
         stats.put("jobsByStatus", jobsByStatus);
@@ -229,7 +229,7 @@ public class AdminDashboardController {
         // Breakdown: quest theo trạng thái
         Map<String, Integer> questsByStatus = new java.util.LinkedHashMap<>();
         for (Map<String, Object> r : jdbcTemplate.queryForList(
-                "select status, count(*) as c from quests where deleted_at is null group by status", Map.of())) {
+                "select status, count(*) as c from quests where deleted_at is null and company_id not in (select id from companies where is_test) group by status", Map.of())) {
             questsByStatus.put((String) r.get("status"), ((Number) r.get("c")).intValue());
         }
         stats.put("questsByStatus", questsByStatus);
@@ -275,9 +275,9 @@ public class AdminDashboardController {
                 "where ur.role_code in ('candidate_free','candidate_premium') and " + liveUser(),
                 "u.created_at", true));
         deltas.put("companies", growthWindow(
-                "companies where company_type = 'SME' and verification_status = 'APPROVED'", "created_at", false));
+                "companies where company_type = 'SME' and verification_status = 'APPROVED' and deleted_at is null and is_test = false", "created_at", false));
         deltas.put("clubs", growthWindow(
-                "companies where company_type = 'CLUB' and verification_status = 'APPROVED'", "created_at", false));
+                "companies where company_type = 'CLUB' and verification_status = 'APPROVED' and deleted_at is null and is_test = false", "created_at", false));
         deltas.put("jobs", growthWindow(
                 "jobs where deleted_at is null", "created_at", false));
         deltas.put("quests", growthWindow(

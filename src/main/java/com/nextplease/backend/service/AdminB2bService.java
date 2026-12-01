@@ -50,6 +50,8 @@ public class AdminB2bService {
                            from companies c2
                            where c2.name = c.name
                              and c2.verification_status = 'APPROVED'
+                             and c2.deleted_at is null
+                             and c2.is_test = false
                              and c2.id <> c.id
                        ) as "isDuplicateNameApproved"
                 from companies c
@@ -58,6 +60,8 @@ public class AdminB2bService {
                 left join admin_reviews ar on ar.item_id = c.id and ar.item_type = 'B2B_PARTNER'
                 left join app_users admin_u on ar.claimed_by_admin_id = admin_u.id
                 where c.verification_status = 'PENDING'
+                  and c.deleted_at is null
+                  and c.is_test = false
                   and (c.tax_code is not null or c.document_url is not null or c.representative_name is not null)
                 order by c.created_at desc
                 """, Map.of());
@@ -94,6 +98,8 @@ public class AdminB2bService {
                 left join admin_reviews ar on ar.item_id = c.id and ar.item_type = 'B2B_PARTNER'
                 left join app_users admin_u on ar.claimed_by_admin_id = admin_u.id
                 where c.verification_status = 'APPROVED'
+                  and c.deleted_at is null
+                  and c.is_test = false
                 order by c.updated_at desc
                 """, Map.of());
     }

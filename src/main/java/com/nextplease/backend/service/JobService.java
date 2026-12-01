@@ -280,6 +280,7 @@ public class JobService {
                 from jobs j
                 join companies c on j.company_id = c.id
                 where j.status = 'OPEN'
+                  and c.is_test = false
                   and (j.deadline_at is null or j.deadline_at > now())
 """);
 
@@ -587,6 +588,8 @@ public class JobService {
                 from companies c
                 left join schools s on c.school_id = s.id
                 where c.verification_status = 'APPROVED'
+                  and c.deleted_at is null
+                  and c.is_test = false
                 order by c.name asc
                 """, Map.of());
     }
@@ -603,7 +606,7 @@ public class JobService {
                            (select count(*) from company_follows cf where cf.company_id = c.id) as "followerCount"
                     from companies c
                     left join schools s on c.school_id = s.id
-                    where c.id = :id and c.verification_status = 'APPROVED'
+                    where c.id = :id and c.verification_status = 'APPROVED' and c.deleted_at is null and c.is_test = false
                     """, Map.of("id", id));
         } catch (org.springframework.dao.EmptyResultDataAccessException e) {
             throw new com.nextplease.backend.exception.ResourceNotFoundException("Không tìm thấy thông tin đối tác.");
