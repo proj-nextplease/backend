@@ -844,10 +844,16 @@ public class ProfileService {
                 .addValue("isDraft", isDraft));
 
         // 7. Update skills
+        List<String> skillsBefore = currentSkillNames(profileId);
         updateProfileSkills(profileId, request.skills());
+        List<String> skillsAfter = currentSkillNames(profileId);
 
         // 8. Update experiences
-        updateExperiences(profileId, request.experiences());
+        List<Map<String, Object>> addedExperiences = updateExperiences(profileId, request.experiences());
+
+        // Nhật ký hoạt động cho admin (tab Nhật ký): chỉ ghi khi có thay đổi thật.
+        logPortfolioActivity(userId, profileId, isDraft, wasOnboardingCompleted,
+                skillsBefore, skillsAfter, addedExperiences, request);
 
         // 9. +5 RS once when onboarding flips from false → true
         if (!isDraft && !wasOnboardingCompleted) {
@@ -934,7 +940,9 @@ public class ProfileService {
      * - removed row → DELETE only if still PENDING; reviewed rows are kept so
      * awarded points/history stay consistent.
      */
-    private void updateExperiences(UUID profileId, List<ExperienceDto> experiences) {
+    /** Trả về các kinh nghiệm/dự án vừa được THÊM MỚI (title, organization) để ghi nhật ký. */
+    private List<Map<String, Object>> updateExperiences(UUID profileId, List<ExperienceDto> experiences) {
+        List<Map<String, Object>> added = new ArrayList<>();
         java.util.List<Map<String, Object>> existingRows = jdbcTemplate.queryForList(
                 "select id, verification_status, source from experiences where profile_id = :profileId",
                 Map.of("profileId", profileId));
@@ -1040,6 +1048,10 @@ public class ProfileService {
                                 values (:id, :profileId, :organization, :title, :category, :roleLevel, :proofLink, :description, :startDate, :endDate, :startHasDay, :endHasDay, cast(:proofImages as jsonb), 'PENDING', 'PORTFOLIO', now(), now())
                                 """,
                         params.addValue("id", newId));
+                Map<String, Object> addedItem = new HashMap<>();
+                addedItem.put("title", exp.title() == null ? "" : exp.title().trim());
+                addedItem.put("organization", exp.organization() == null ? "" : exp.organization().trim());
+                added.add(addedItem);
 
                 if ((exp.proofImages() != null && !exp.proofImages().isEmpty())
                         || (exp.proofLink() != null && !exp.proofLink().isBlank())) {
@@ -1059,6 +1071,97 @@ public class ProfileService {
 
         // Không tự động xoá các dòng PENDING/REJECTED khi lưu Portfolio vì Portfolio chỉ hiển thị và sửa các mục APPROVED.
         // Các dòng PENDING được bảo lưu cho luồng thẩm định AI / Ban quản trị duyệt đối soát.
+        return added;
+    }
+
+    // ------------------------------------------------------------------
+    // Nhật ký hoạt động hồ sơ (audit_logs), hiện ở tab Nhật ký của admin
+    // ------------------------------------------------------------------
+
+    private List<String> currentSkillNames(UUID profileId) {
+        return jdbcTemplate.queryForList("""
+                select s.name from profile_skills ps
+                join skills s on s.id = ps.skill_id
+                where ps.profile_id = :profileId
+                order by s.name
+                """, Map.of("profileId", profileId), String.class);
+    }
+
+    /** Phần tử có trong {@code after} mà không có trong {@code before}, không phân biệt hoa thường. */
+    static List<String> addedItems(List<String> before, List<String> after) {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String b : before) {
+            if (b != null) seen.add(b.trim().toLowerCase());
+        }
+        List<String> out = new ArrayList<>();
+        for (String a : after) {
+            if (a != null && !a.isBlank() && seen.add(a.trim().toLowerCase())) out.add(a.trim());
+        }
+        return out;
+    }
+
+    /**
+     * Hồ sơ "hoàn thiện" khi đủ: tiêu đề, giới thiệu, trường, ít nhất 1 năng lực
+     * và ít nhất 1 dự án/kinh nghiệm.
+     */
+    static boolean isPortfolioComplete(String headline, String bio, String school, int skillCount, int experienceCount) {
+        return notBlank(headline) && notBlank(bio) && notBlank(school) && skillCount > 0 && experienceCount > 0;
+    }
+
+    private static boolean notBlank(String v) {
+        return v != null && !v.isBlank();
+    }
+
+    private void audit(UUID userId, String action, String entityType, UUID entityId, Map<String, Object> metadata) {
+        jdbcTemplate.update("""
+                insert into audit_logs (actor_user_id, action, entity_type, entity_id, metadata)
+                values (:userId, :action, :entityType, :entityId, cast(:metadata as jsonb))
+                """, new MapSqlParameterSource()
+                .addValue("userId", userId)
+                .addValue("action", action)
+                .addValue("entityType", entityType)
+                .addValue("entityId", entityId)
+                .addValue("metadata", serializeJson(metadata == null ? Map.of() : metadata)));
+    }
+
+    private void logPortfolioActivity(UUID userId, UUID profileId, boolean isDraft, boolean wasOnboardingCompleted,
+            List<String> skillsBefore, List<String> skillsAfter,
+            List<Map<String, Object>> addedExperiences, PortfolioRequest request) {
+        // 1) Tạo hồ sơ: lần lưu chính thức đầu tiên (cùng mốc cộng RS onboarding)
+        if (!isDraft && !wasOnboardingCompleted) {
+            audit(userId, "profile.created", "profile", profileId, Map.of());
+        }
+
+        // 2) Điền / sửa năng lực
+        List<String> skillsAdded = addedItems(skillsBefore, skillsAfter);
+        List<String> skillsRemoved = addedItems(skillsAfter, skillsBefore);
+        if (!skillsAdded.isEmpty() || !skillsRemoved.isEmpty()) {
+            Map<String, Object> meta = new HashMap<>();
+            meta.put("added", skillsAdded);
+            meta.put("removed", skillsRemoved);
+            meta.put("total", skillsAfter.size());
+            audit(userId, "profile.skills_updated", "profile", profileId, meta);
+        }
+
+        // 3) Thêm dự án / kinh nghiệm
+        for (Map<String, Object> exp : addedExperiences) {
+            audit(userId, "profile.experience_added", "profile", profileId, exp);
+        }
+
+        // 4) Hoàn thiện portfolio: ghi một lần cho mỗi người
+        Integer experienceCount = jdbcTemplate.queryForObject(
+                "select count(*) from experiences where profile_id = :profileId",
+                Map.of("profileId", profileId), Integer.class);
+        int expCount = experienceCount == null ? 0 : experienceCount;
+        if (isPortfolioComplete(request.headline(), request.bio(), request.school(), skillsAfter.size(), expCount)) {
+            Integer already = jdbcTemplate.queryForObject("""
+                    select count(*) from audit_logs where actor_user_id = :userId and action = 'profile.completed'
+                    """, Map.of("userId", userId), Integer.class);
+            if (already == null || already == 0) {
+                audit(userId, "profile.completed", "profile", profileId,
+                        Map.of("skills", skillsAfter.size(), "experiences", expCount));
+            }
+        }
     }
 
     private UUID tryParseUuid(String value) {
@@ -1285,6 +1388,12 @@ public class ProfileService {
 
         log.info("[ProfileService] User {} exported portfolio website (isFirstExport={}, fee={}, url={})",
                 userId, isFirstExport, fee, publicUrl);
+
+        // 5) Xuất bản portfolio
+        audit(userId, "portfolio.published", "app_user", userId, Map.of(
+                "first_export", isFirstExport,
+                "fee_np", fee,
+                "public_url", publicUrl));
 
         return Map.of(
                 "success", true,

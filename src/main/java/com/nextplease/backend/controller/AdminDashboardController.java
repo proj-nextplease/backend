@@ -546,8 +546,11 @@ public class AdminDashboardController {
                        ) as "actorRoles"
                 from audit_logs al
                 left join app_users u on al.actor_user_id = u.id
+                -- Bỏ lượt admin mở trang (mỗi lần tải trang ghi 2 dòng): chúng chiếm hết
+                -- giới hạn và đẩy hoạt động thật của người dùng ra khỏi danh sách.
+                where al.action not like 'admin.%.viewed'
                 order by al.created_at desc
-                limit 400
+                limit 3000
                 """, Map.of());
 
         return ApiResponse.success(logs);
