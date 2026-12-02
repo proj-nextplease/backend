@@ -46,8 +46,17 @@ public class JobController {
             @RequestParam(defaultValue = "10") int limit,
             @RequestParam(defaultValue = "0") int offset
     ) {
+        // Tài khoản demo (danh sách demo_viewer_ids) thấy cả tin của tổ chức test; người khác thì không.
+        boolean includeTest;
+        try {
+            includeTest = currentUserService.tryGetCurrentUser()
+                    .map(me -> jobService.isDemoViewer(me.appUserId()))
+                    .orElse(false);
+        } catch (Exception e) {
+            includeTest = false; // khách chưa đăng nhập hoặc token hỏng: chỉ thấy tin thật
+        }
         List<Map<String, Object>> list = jobService.searchJobs(
-                query, category, specialty, minRs, isRemote, jobType, companyId, limit, offset
+                query, category, specialty, minRs, isRemote, jobType, companyId, limit, offset, includeTest
         );
         return ApiResponse.success(list);
     }

@@ -33,7 +33,8 @@ public class AdminSystemService {
     private static final Logger log = LoggerFactory.getLogger(AdminSystemService.class);
     private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
     static final int MAX_RANGE_DAYS = 366;
-    private static final String LIVE_USER = "u.status <> 'DELETED' and u.deleted_at is null";
+    private static final String LIVE_USER = "u.status <> 'DELETED' and u.deleted_at is null and "
+            + com.nextplease.backend.controller.AdminDashboardController.NOT_TEST_ORG_ONLY;
 
     private final NamedParameterJdbcTemplate jdbc;
     private final DataSource dataSource;
