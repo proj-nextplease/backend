@@ -136,6 +136,25 @@ public class AuthService {
             log.warn("Non-fatal: could not sync app_metadata for user {}: {}", supabaseUserId, e.getMessage());
         }
 
+        // 4b. The access token above was minted BEFORE the sync. If its roles differ from the DB
+        //     (first login of an account created in the Supabase dashboard, or roles changed by
+        //     an admin/script), the client would land in the wrong area and get 403 on role-guarded
+        //     endpoints until the token refreshes an hour later. Refresh once to get a token that
+        //     carries the current roles.
+        if (!roles.equals(rolesInAuthUser(userMap))) {
+            Map<String, Object> refreshed = supabaseAdminService.refreshSession(refreshToken);
+            if (refreshed != null && refreshed.get("access_token") instanceof String newAccess) {
+                accessToken = newAccess;
+                if (refreshed.get("refresh_token") instanceof String newRefresh) {
+                    refreshToken = newRefresh;
+                }
+                if (refreshed.get("expires_in") instanceof Number num) {
+                    expiresIn = num.longValue();
+                }
+                log.info("Re-issued token for {} so it carries roles {}", supabaseUserId, roles);
+            }
+        }
+
         // 5. Log the login event
         try {
             jdbcTemplate.update("""
@@ -169,6 +188,17 @@ public class AuthService {
                         roles
                 )
         );
+    }
+
+    private static Set<String> rolesInAuthUser(Map<String, Object> userMap) {
+        Set<String> result = new HashSet<>();
+        if (userMap.get("app_metadata") instanceof Map<?, ?> appMeta
+                && appMeta.get("roles") instanceof Iterable<?> values) {
+            for (Object v : values) {
+                if (v instanceof String s) result.add(s);
+            }
+        }
+        return result;
     }
 
     /**
