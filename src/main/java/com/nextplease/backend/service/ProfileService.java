@@ -247,7 +247,7 @@ public class ProfileService {
         try {
             profile = jdbcTemplate.queryForMap(
                     """
-                            select id, headline, bio, location, school_id, avatar_config, avatar_url, public_slug, cover_banner_url, cover_banner_pos, credentials, onboarding_completed, reputation_score, total_exp, current_level, selected_theme, theme_unlocked, open_to_work, social_links, export_count, last_exported_at
+                            select id, headline, bio, location, school_id, avatar_config, avatar_url, public_slug, cover_banner_url, cover_banner_pos, credentials, onboarding_completed, reputation_score, total_exp, current_level, selected_theme, theme_unlocked, open_to_work, social_links, export_count, last_exported_at, content_updated_at
                             from profiles where user_id = :userId
                             """,
                     Map.of("userId", userId));
@@ -261,7 +261,7 @@ public class ProfileService {
 
             profile = jdbcTemplate.queryForMap(
                     """
-                            select id, headline, bio, location, school_id, avatar_config, avatar_url, public_slug, cover_banner_url, cover_banner_pos, credentials, onboarding_completed, reputation_score, total_exp, current_level, selected_theme, theme_unlocked, open_to_work, social_links, export_count, last_exported_at
+                            select id, headline, bio, location, school_id, avatar_config, avatar_url, public_slug, cover_banner_url, cover_banner_pos, credentials, onboarding_completed, reputation_score, total_exp, current_level, selected_theme, theme_unlocked, open_to_work, social_links, export_count, last_exported_at, content_updated_at
                             from profiles where user_id = :userId
                             """,
                     Map.of("userId", userId));
@@ -355,6 +355,7 @@ public class ProfileService {
         Map<String, Object> socialLinks = parseJsonMap(getJsonString(profile.get("social_links")));
         int exportCount = profile.get("export_count") != null ? ((Number) profile.get("export_count")).intValue() : 0;
         boolean isExported = isExported(profile);
+        boolean hasUnpublishedChanges = isExported && hasUnpublishedChanges(profile);
 
         return new PortfolioResponse(
                 displayName,
@@ -382,7 +383,8 @@ public class ProfileService {
                 socialLinks,
                 legalConsentService.latestAcceptedVersion(userId),
                 isExported,
-                exportCount);
+                exportCount,
+                hasUnpublishedChanges);
     }
 
     /**
@@ -523,7 +525,67 @@ public class ProfileService {
         return getPortfolioByUserId(userId);
     }
 
+    /**
+     * Website công khai = bản chụp lúc ứng viên bấm "Cập nhật website" (profiles.published_snapshot),
+     * không phải dữ liệu đang sửa. Nội dung ứng viên tự viết (giới thiệu, ảnh, kỹ năng, chứng chỉ,
+     * giao diện, liên kết...) lấy từ bản chụp; những gì hệ thống tính (RS, EXP, cấp, Premium,
+     * kinh nghiệm đã được duyệt) vẫn lấy dữ liệu sống để không lạc hậu.
+     * Hồ sơ đã xuất bản từ trước khi có bản chụp: chụp luôn lần đọc đầu tiên.
+     */
     public PublicPortfolioResponse getPortfolioByUserId(UUID userId) {
+        PublicPortfolioResponse live = buildLivePublicPortfolio(userId); // gồm kiểm tra quyền xem
+        if (!live.isExported()) {
+            return live;
+        }
+        String snapshotJson = null;
+        try {
+            snapshotJson = jdbcTemplate.queryForObject(
+                    "select published_snapshot::text from profiles where user_id = :userId",
+                    Map.of("userId", userId), String.class);
+        } catch (EmptyResultDataAccessException ignored) {
+        }
+        if (snapshotJson == null || snapshotJson.isBlank()) {
+            savePublishedSnapshot(userId, live);
+            return live;
+        }
+        try {
+            PublicPortfolioResponse snap = objectMapper.readValue(snapshotJson, PublicPortfolioResponse.class);
+            return new PublicPortfolioResponse(
+                    snap.name(), snap.headline(), snap.school(), snap.location(), snap.bio(),
+                    snap.skills(), snap.skillDetails(), snap.avatar(),
+                    snap.avatarUrl(), snap.coverBannerUrl(), snap.coverBannerPos(),
+                    live.experiences(), snap.credentials(),
+                    live.reputationScore(), live.totalExp(), live.currentLevel(),
+                    snap.selectedTheme(), snap.themeUnlocked(),
+                    snap.openToWork(), snap.socialLinks(), live.isPremium(),
+                    true);
+        } catch (Exception e) {
+            log.warn("Bản chụp website của {} hỏng, dùng dữ liệu sống: {}", userId, e.getMessage());
+            return live;
+        }
+    }
+
+    private void savePublishedSnapshot(UUID userId, PublicPortfolioResponse snapshot) {
+        try {
+            jdbcTemplate.update("""
+                    update profiles set published_snapshot = cast(:json as jsonb)
+                    where user_id = :userId
+                    """, Map.of("json", objectMapper.writeValueAsString(snapshot), "userId", userId));
+        } catch (Exception e) {
+            log.warn("Không lưu được bản chụp website của {}: {}", userId, e.getMessage());
+        }
+    }
+
+    private static boolean hasUnpublishedChanges(Map<String, Object> profile) {
+        Object edited = profile.get("content_updated_at");
+        Object published = profile.get("last_exported_at");
+        if (!(edited instanceof java.util.Date e) || !(published instanceof java.util.Date p)) {
+            return false;
+        }
+        return e.after(p);
+    }
+
+    private PublicPortfolioResponse buildLivePublicPortfolio(UUID userId) {
         Map<String, Object> userRow;
         try {
             // Public view: never read the wallet — npBalance is private.
@@ -826,6 +888,7 @@ public class ProfileService {
                        chọn mỗi lần họ lưu hồ sơ. */
                     selected_theme = coalesce(:selectedTheme, selected_theme),
                     onboarding_completed = case when :isDraft = true then onboarding_completed else true end,
+                    content_updated_at = now(),
                     updated_at = now()
                 where id = :profileId
                 """, new MapSqlParameterSource()
@@ -867,7 +930,10 @@ public class ProfileService {
      * cột này thì trang hồ sơ rơi về giao diện mặc định — không vỡ, nhưng
      * người dùng chọn một đằng thấy một nẻo, nên chặn ngay ở đây.
      */
-    private static final List<String> THEME_CODES = List.of("FOMLIO", "NHO_NEON");
+    // Phải khớp PORTFOLIO_THEMES ở FE (src/constants/portfolioThemes.js). Mã không có ở đây
+    // bị normalizeTheme() trả null và coalesce giữ theme cũ — người dùng chọn theme mới,
+    // lưu, trả phí cập nhật website mà trang vẫn hiện theme cũ, không báo lỗi gì.
+    private static final List<String> THEME_CODES = List.of("FOMLIO", "NHO_NEON", "PURPLE_AURA");
 
     private String normalizeTheme(String raw) {
         if (raw == null || raw.isBlank())
@@ -1389,6 +1455,10 @@ public class ProfileService {
                     updated_at = now()
                 where user_id = :userId
                 """, Map.of("userId", userId));
+
+        // Chụp hồ sơ lúc này làm nội dung website công khai (xem getPortfolioByUserId).
+        // last_exported_at vừa đặt now() ở trên: lần sửa trước đó coi như đã lên web.
+        savePublishedSnapshot(userId, buildLivePublicPortfolio(userId));
 
         // Get public slug or user id
         String publicSlug = null;

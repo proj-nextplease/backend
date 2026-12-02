@@ -33,6 +33,8 @@ public record PortfolioResponse(
         /** Phiên bản văn bản pháp lý mà người dùng đã đồng ý; null nếu chưa bao giờ. */
         String legalConsentVersion,
         boolean isExported,
-        int exportCount
+        int exportCount,
+        /** Đã sửa hồ sơ sau lần "Cập nhật website" gần nhất: website công khai đang là bản cũ. */
+        boolean hasUnpublishedChanges
 ) {
 }

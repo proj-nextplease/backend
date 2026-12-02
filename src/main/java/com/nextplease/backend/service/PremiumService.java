@@ -427,7 +427,7 @@ public class PremiumService {
            nào còn ghi chúng vẫn đọc bình thường, chỉ hiện bằng giao diện mặc
            định. Frontend web giờ lưu theme kèm trong payload portfolio, nên
            endpoint này chỉ còn cho client cũ. */
-        List<String> validThemes = List.of("FOMLIO", "NHO_NEON");
+        List<String> validThemes = List.of("FOMLIO", "NHO_NEON", "PURPLE_AURA");
         String code = themeCode != null ? themeCode.trim().toUpperCase() : "DEFAULT";
         if (!validThemes.contains(code)) {
             throw new AppException(HttpStatus.BAD_REQUEST, "Theme không hợp lệ.");
@@ -443,7 +443,7 @@ public class PremiumService {
             throw new ResourceNotFoundException("Hồ sơ của bạn chưa được khởi tạo.");
         }
 
-        jdbcTemplate.update("update profiles set selected_theme = :theme, updated_at = now() where user_id = :userId",
+        jdbcTemplate.update("update profiles set selected_theme = :theme, content_updated_at = now(), updated_at = now() where user_id = :userId",
                 Map.of("theme", code, "userId", userId));
 
         log.info("[PremiumService] User {} selected theme {}", userId, code);
