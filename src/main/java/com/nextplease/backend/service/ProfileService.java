@@ -1060,11 +1060,28 @@ public class ProfileService {
             }
 
             // Tự động kích hoạt luồng thẩm định AI nếu dự án có ảnh hoặc link minh chứng
+            // PHẢI chạy SAU KHI giao dịch commit: worker chạy ở luồng khác với kết nối DB khác,
+            // nếu gọi ngay thì nó không thấy dòng vừa insert ("Không tìm thấy minh chứng"),
+            // bỏ cuộc, và minh chứng nằm PENDING chờ Admin dù AI đáng lẽ duyệt trong vài giây.
             if (idToVerify != null && aiVerificationWorker != null) {
-                try {
-                    aiVerificationWorker.processAsync(idToVerify);
-                } catch (Exception ex) {
-                    log.warn("Không thể kích hoạt thẩm định AI cho kinh nghiệm {}", idToVerify, ex);
+                final UUID expId = idToVerify;
+                Runnable trigger = () -> {
+                    try {
+                        aiVerificationWorker.processAsync(expId);
+                    } catch (Exception ex) {
+                        log.warn("Không thể kích hoạt thẩm định AI cho kinh nghiệm {}", expId, ex);
+                    }
+                };
+                if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                    org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                            new org.springframework.transaction.support.TransactionSynchronization() {
+                                @Override
+                                public void afterCommit() {
+                                    trigger.run();
+                                }
+                            });
+                } else {
+                    trigger.run();
                 }
             }
         }
