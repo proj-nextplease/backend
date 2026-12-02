@@ -251,6 +251,26 @@ public class JobService {
             int limit,
             int offset
     ) {
+        return searchJobs(query, category, specialty, minRs, isRemote, jobType, companyId, limit, offset, false);
+    }
+
+    /**
+     * @param includeTest true khi người xem nằm trong danh sách tài khoản demo
+     *                    ({@link #DEMO_VIEWERS_KEY}): thấy cả tin của tổ chức test để demo.
+     *                    Người dùng thật luôn false nên không bao giờ thấy tin test.
+     */
+    public List<Map<String, Object>> searchJobs(
+            String query,
+            String category,
+            String specialty,
+            Integer minRs,
+            Boolean isRemote,
+            String jobType,
+            UUID companyId,
+            int limit,
+            int offset,
+            boolean includeTest
+    ) {
         StringBuilder sql = new StringBuilder("""
                 select j.id,
                        j.company_id as "companyId",
@@ -280,7 +300,7 @@ public class JobService {
                 from jobs j
                 join companies c on j.company_id = c.id
                 where j.status = 'OPEN'
-                  and c.is_test = false
+                  and (c.is_test = false or :includeTest = true)
                   and (j.deadline_at is null or j.deadline_at > now())
 """);
 
@@ -320,6 +340,7 @@ public class JobService {
         sql.append(" order by j.created_at desc limit :limit offset :offset ");
         params.addValue("limit", limit);
         params.addValue("offset", offset);
+        params.addValue("includeTest", includeTest);
 
         List<Map<String, Object>> jobs = jdbcTemplate.queryForList(sql.toString(), params);
         
@@ -566,6 +587,26 @@ public class JobService {
         if (rows == 0) {
             throw new ResourceNotFoundException("Không tìm thấy tin tuyển dụng hoặc bạn không có quyền xoá.");
         }
+    }
+
+    /** Khoá system_configs: danh sách UUID (cách nhau dấu phẩy) được xem nội dung của tổ chức test. */
+    public static final String DEMO_VIEWERS_KEY = "demo_viewer_ids";
+
+    /** Người dùng có nằm trong danh sách tài khoản demo không. Lỗi đọc cấu hình thì coi như không. */
+    public boolean isDemoViewer(UUID userId) {
+        if (userId == null) return false;
+        try {
+            List<String> rows = jdbcTemplate.queryForList(
+                    "select value_text from system_configs where config_key = :k",
+                    Map.of("k", DEMO_VIEWERS_KEY), String.class);
+            if (rows.isEmpty() || rows.get(0) == null) return false;
+            for (String id : rows.get(0).split(",")) {
+                if (id.trim().equalsIgnoreCase(userId.toString())) return true;
+            }
+        } catch (Exception e) {
+            log.warn("Không đọc được {}: {}", DEMO_VIEWERS_KEY, e.getMessage());
+        }
+        return false;
     }
 
     public List<Map<String, Object>> getAllSkills() {

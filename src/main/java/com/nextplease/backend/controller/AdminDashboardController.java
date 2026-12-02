@@ -109,6 +109,15 @@ public class AdminDashboardController {
 
     /* supabase_user_id NULL = tài khoản seed bằng script, chưa từng gắn Auth.
        Không phải mồ côi, nên vẫn tính là còn tồn tại. */
+    /**
+     * Vế WHERE loại tài khoản CHỈ dùng cho tổ chức test (làm chủ một tổ chức is_test và
+     * không có vai trò ứng viên). Dùng alias u cho app_users. Những tài khoản này vẫn đăng
+     * nhập được để demo, nhưng không hiện trong danh sách, biểu đồ và nhật ký của admin.
+     */
+    public static final String NOT_TEST_ORG_ONLY =
+            "not (exists (select 1 from companies tc where tc.owner_user_id = u.id and tc.is_test)"
+            + " and not exists (select 1 from user_roles tr where tr.user_id = u.id and tr.role_code like 'candidate%'))";
+
     private static final String AUTH_EXISTS =
             "(u.supabase_user_id is null"
             + " or exists (select 1 from auth.users a where a.id = u.supabase_user_id))";
@@ -282,9 +291,9 @@ public class AdminDashboardController {
         deltas.put("clubs", growthWindow(
                 "companies where company_type = 'CLUB' and verification_status = 'APPROVED' and deleted_at is null and is_test = false", "created_at", false));
         deltas.put("jobs", growthWindow(
-                "jobs where deleted_at is null", "created_at", false));
+                "jobs where deleted_at is null and company_id not in (select id from companies where is_test)", "created_at", false));
         deltas.put("quests", growthWindow(
-                "quests where deleted_at is null", "created_at", false));
+                "quests where deleted_at is null and company_id not in (select id from companies where is_test)", "created_at", false));
         stats.put("deltas", deltas);
 
         // Minh chứng kinh nghiệm theo trạng thái duyệt (thay khối "Nội dung hệ thống"
@@ -425,7 +434,7 @@ public class AdminDashboardController {
                         where c.owner_user_id = u.id
                         order by c.created_at desc nulls last limit 1) as "companyType"
                 from app_users u
-                where """ + authExistsClause() + """
+                where """ + authExistsClause() + " and " + NOT_TEST_ORG_ONLY + """
                 /* Tài khoản đã xoá xuống cuối. KHÔNG loại hẳn: admin vẫn cần
                    tra được ai đã bị xoá và lúc nào. Việc giấu chúng khỏi danh
                    sách mặc định do FE lo, bằng deletedAt/userStatus. */
@@ -482,6 +491,8 @@ public class AdminDashboardController {
                 left join admin_reviews ar on ar.item_id = j.id and ar.item_type = 'JOB'
                 left join app_users admin_u on ar.claimed_by_admin_id = admin_u.id
                 where j.deleted_at is null
+                  -- Tin của tổ chức test chỉ hiện khi đang chờ duyệt; duyệt xong thì ẩn khỏi danh sách
+                  and (c.is_test = false or j.status = 'PENDING')
 
                 union all
 
@@ -506,6 +517,7 @@ public class AdminDashboardController {
                 left join admin_reviews ar on ar.item_id = q.id and ar.item_type = 'JOB'
                 left join app_users admin_u on ar.claimed_by_admin_id = admin_u.id
                 where q.deleted_at is null
+                  and (c.is_test = false or q.status = 'PENDING')
 
                 order by "createdAt" desc
                 """, Map.of("me", admin.appUserId()));
@@ -577,12 +589,19 @@ public class AdminDashboardController {
                 left join app_users u on al.actor_user_id = u.id
                 -- Bỏ lượt admin mở trang (mỗi lần tải trang ghi 2 dòng): chúng chiếm hết
                 -- giới hạn và đẩy hoạt động thật của người dùng ra khỏi danh sách.
-                where al.action not like 'admin.%.viewed'
+                where al.action not like 'admin.%%.viewed'
                   -- Ẩn nhật ký của tài khoản đã xoá (dòng vẫn còn trong DB)
                   and (u.id is null or (u.status is distinct from 'DELETED' and u.deleted_at is null))
+                  -- Ẩn mọi hoạt động liên quan tới tổ chức test: của chính tài khoản tổ chức test,
+                  -- và các thao tác (kể cả admin duyệt) trên tổ chức, tin đăng của tổ chức test
+                  and (u.id is null or %s)
+                  and (al.entity_id is null or al.entity_id not in (
+                        select id from companies where is_test
+                        union all select j.id from jobs j join companies c on c.id = j.company_id where c.is_test
+                        union all select q.id from quests q join companies c on c.id = q.company_id where c.is_test))
                 order by al.created_at desc
                 limit 3000
-                """, Map.of());
+                """.formatted(NOT_TEST_ORG_ONLY), Map.of());
 
         return ApiResponse.success(logs);
     }
