@@ -133,6 +133,7 @@ app:
   gemini:
     api-key: ${GEMINI_API_KEY:}
     model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
+    fallback-model: ${GEMINI_FALLBACK_MODEL:gemini-flash-latest}
     timeout-seconds: ${GEMINI_TIMEOUT_SECONDS:45}
 
 management:

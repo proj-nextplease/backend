@@ -28,16 +28,21 @@ public class GeminiVerificationService {
     private final String apiKey;
     private final String model;
     private final int timeoutSeconds;
+    private final String fallbackModel;
+
+    private static final int MAX_ATTEMPTS_PER_MODEL = 3;
 
     public GeminiVerificationService(
             ObjectMapper objectMapper,
             @Value("${app.gemini.api-key:}") String apiKey,
             @Value("${app.gemini.model:gemini-3.5-flash-lite}") String model,
+            @Value("${app.gemini.fallback-model:}") String fallbackModel,
             @Value("${app.gemini.timeout-seconds:10}") int timeoutSeconds
     ) {
         this.objectMapper = objectMapper;
         this.apiKey = apiKey;
         this.model = model;
+        this.fallbackModel = fallbackModel;
         this.timeoutSeconds = Math.min(timeoutSeconds, 10);
         this.httpClient = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -134,30 +139,81 @@ public class GeminiVerificationService {
             );
 
             String requestBodyJson = objectMapper.writeValueAsString(requestPayload);
-            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model
-                    + ":generateContent?key=" + apiKey;
 
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(timeoutSeconds))
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBodyJson, StandardCharsets.UTF_8))
-                    .build();
-
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-
-            if (response.statusCode() != 200) {
-                log.warn("[GeminiVerificationService] Gemini API trả về mã lỗi HTTP {}: {}",
-                        response.statusCode(), response.body());
-                return AiVerificationResult.fallback("Gemini API lỗi (" + response.statusCode() + "), chuyển hàng chờ Admin.");
+            // 503 (model quá tải) / 429 / 5xx từ Gemini thường chỉ thoáng qua: thử lại có giãn cách,
+            // rồi chuyển sang model dự phòng, hết cách mới đẩy về hàng chờ Admin.
+            List<String> models = new ArrayList<>();
+            models.add(model);
+            if (fallbackModel != null && !fallbackModel.isBlank() && !fallbackModel.equals(model)) {
+                models.add(fallbackModel);
             }
 
-            return parseGeminiResponse(response.body());
+            int lastStatus = -1;
+            for (String m : models) {
+                for (int attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt++) {
+                    HttpResponse<String> response;
+                    try {
+                        response = httpClient.send(buildRequest(m, requestBodyJson), HttpResponse.BodyHandlers.ofString());
+                    } catch (java.net.http.HttpTimeoutException | java.net.ConnectException e) {
+                        log.warn("[GeminiVerificationService] Gọi {} lần {} bị timeout/kết nối lỗi: {}", m, attempt, e.getMessage());
+                        lastStatus = 0;
+                        sleepBackoff(attempt);
+                        continue;
+                    }
+
+                    int status = response.statusCode();
+                    if (status == 200) {
+                        return parseGeminiResponse(response.body());
+                    }
+                    lastStatus = status;
+                    log.warn("[GeminiVerificationService] {} lần {} trả về HTTP {}: {}",
+                            m, attempt, status, abbreviate(response.body()));
+                    if (!isRetryable(status)) {
+                        break; // 400/403/404...: thử lại cùng model vô ích, sang model kế tiếp
+                    }
+                    if (attempt < MAX_ATTEMPTS_PER_MODEL) {
+                        sleepBackoff(attempt);
+                    }
+                }
+            }
+
+            return AiVerificationResult.fallback(lastStatus == 503 || lastStatus == 429 || lastStatus == 0
+                    ? "Hệ thống AI đang quá tải nên chưa kiểm tra tự động được, minh chứng đã được chuyển cho Ban quản trị duyệt."
+                    : "AI tạm thời không kiểm tra được minh chứng này (mã " + lastStatus + "), minh chứng đã được chuyển cho Ban quản trị duyệt.");
 
         } catch (Exception e) {
             log.error("[GeminiVerificationService] Lỗi khi gọi Gemini thẩm định minh chứng: {}", e.getMessage(), e);
             return AiVerificationResult.fallback("Lỗi ngoại lệ khi gọi AI: " + e.getMessage());
         }
+    }
+
+    private HttpRequest buildRequest(String modelName, String body) {
+        String url = "https://generativelanguage.googleapis.com/v1beta/models/" + modelName
+                + ":generateContent?key=" + apiKey;
+        return HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(timeoutSeconds))
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                .build();
+    }
+
+    private static boolean isRetryable(int status) {
+        return status == 429 || status == 500 || status == 502 || status == 503 || status == 504;
+    }
+
+    private static void sleepBackoff(int attempt) {
+        try {
+            Thread.sleep(attempt == 1 ? 2_000L : 5_000L);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static String abbreviate(String s) {
+        if (s == null) return "";
+        String flat = s.replaceAll("\\s+", " ");
+        return flat.length() > 300 ? flat.substring(0, 300) + "..." : flat;
     }
 
     private String buildVerificationPrompt(
