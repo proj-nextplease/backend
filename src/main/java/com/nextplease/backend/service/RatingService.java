@@ -21,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
  *  - Chỉ OWNER/MANAGER của tổ chức được chấm.
  *  - Đơn phải ở trạng thái COMPLETED mới được chấm.
  *  - Mỗi đơn chỉ có 1 đánh giá (unique index trong DB lo việc này).
- *  - 5 sao → trao 2000 NP cho ứng viên (idempotent, chỉ trao 1 lần/đơn, không thu hồi).
+ *  - 5 sao → trao 1000 NP (mặc định; giá trị thật lấy từ system_configs.five_star_reward_np) cho ứng viên (idempotent, chỉ trao 1 lần/đơn, không thu hồi).
  *  - Cho sửa trong vòng 3 giờ kể từ lúc tạo.
  */
 @Service
@@ -29,7 +29,7 @@ public class RatingService {
 
     private static final Logger log = LoggerFactory.getLogger(RatingService.class);
     private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
-    private static final int FIVE_STAR_REWARD_NP = 2_000;
+    private static final int FIVE_STAR_REWARD_NP = 1_000;
     private static final long EDIT_WINDOW_HOURS = 3;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
