@@ -40,6 +40,7 @@ public class AdminDashboardController {
     private final com.nextplease.backend.service.NotificationService notificationService;
     private final com.nextplease.backend.service.AdminFinanceService adminFinanceService;
     private final com.nextplease.backend.service.AnalyticsService analyticsService;
+    private final com.nextplease.backend.service.AdminSystemService adminSystemService;
 
     public AdminDashboardController(
             CurrentUserService currentUserService,
@@ -48,7 +49,8 @@ public class AdminDashboardController {
             com.nextplease.backend.service.SupabaseAdminService supabaseAdminService,
             com.nextplease.backend.service.NotificationService notificationService,
             com.nextplease.backend.service.AdminFinanceService adminFinanceService,
-            com.nextplease.backend.service.AnalyticsService analyticsService
+            com.nextplease.backend.service.AnalyticsService analyticsService,
+            com.nextplease.backend.service.AdminSystemService adminSystemService
     ) {
         this.currentUserService = currentUserService;
         this.jdbcTemplate = jdbcTemplate;
@@ -57,6 +59,7 @@ public class AdminDashboardController {
         this.notificationService = notificationService;
         this.adminFinanceService = adminFinanceService;
         this.analyticsService = analyticsService;
+        this.adminSystemService = adminSystemService;
     }
 
     /** Notify the post owner about an admin moderation decision (fail-soft). */
@@ -138,7 +141,7 @@ public class AdminDashboardController {
        liệt kê được (admin có nút bật/tắt xem chúng). Chỉ loại tài khoản mồ côi,
        vì với chúng thì không còn gì để admin thao tác. */
     private String authExistsClause() {
-        return canReadAuthSchema() ? AUTH_EXISTS : "true";
+        return canReadAuthSchema() ? AUTH_EXISTS : "(true)";
     }
 
     /** Vế WHERE loại mọi tài khoản đã xoá, kể cả xoá thẳng bên Supabase Auth. */
@@ -284,6 +287,16 @@ public class AdminDashboardController {
                 "quests where deleted_at is null", "created_at", false));
         stats.put("deltas", deltas);
 
+        // Minh chứng kinh nghiệm theo trạng thái duyệt (thay khối "Nội dung hệ thống"
+        // khi chưa có tin đăng thật nào).
+        Map<String, Integer> evidence = new java.util.LinkedHashMap<>();
+        for (Map<String, Object> r : jdbcTemplate.queryForList(
+                "select verification_status as s, count(*) as c from experiences where deleted_at is null group by 1",
+                Map.of())) {
+            evidence.put(String.valueOf(r.get("s")), ((Number) r.get("c")).intValue());
+        }
+        stats.put("evidenceByStatus", evidence);
+
         return ApiResponse.success(stats);
     }
 
@@ -352,6 +365,22 @@ public class AdminDashboardController {
         health.put("uptimeSeconds", uptimeMs / 1000);
 
         return ApiResponse.success(health);
+    }
+
+    /** GET /api/v1/admin/dashboard/signups?from=YYYY-MM-DD&to=YYYY-MM-DD — mặc định 30 ngày gần nhất. */
+    @GetMapping("/signups")
+    public ApiResponse<Map<String, Object>> getSignups(
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to) {
+        requireAdmin();
+        return ApiResponse.success(adminSystemService.getSignups(from, to));
+    }
+
+    /** GET /api/v1/admin/dashboard/system — số liệu cho tab Vận hành kỹ thuật. */
+    @GetMapping("/system")
+    public ApiResponse<Map<String, Object>> getSystemStatus() {
+        requireAdmin();
+        return ApiResponse.success(adminSystemService.getSystemStatus());
     }
 
     /**
