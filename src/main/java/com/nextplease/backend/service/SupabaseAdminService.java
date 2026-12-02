@@ -201,6 +201,29 @@ public class SupabaseAdminService {
     }
 
     /**
+     * Exchanges a refresh token for a new session. The new access token is minted from the
+     * user's CURRENT app_metadata, so call this after {@link #updateUserAppMetadata} when the
+     * token from the password grant predates the role sync. Returns null on any failure.
+     */
+    public Map<String, Object> refreshSession(String refreshToken) {
+        if (!enabled || refreshToken == null || refreshToken.isBlank()) {
+            return null;
+        }
+        try {
+            return restClient.post()
+                    .uri("/auth/v1/token?grant_type=refresh_token")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("refresh_token", refreshToken))
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<Map<String, Object>>() {
+                    });
+        } catch (Exception e) {
+            log.warn("Failed to refresh Supabase session after role sync: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * Updates the app_metadata of a Supabase user to include their current roles from DB.
      * This ensures the Supabase JWT carries the correct roles so Spring Security
      * can authorize requests via SupabaseJwtAuthenticationConverter.
