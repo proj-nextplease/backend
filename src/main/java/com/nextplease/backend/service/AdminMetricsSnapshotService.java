@@ -78,25 +78,38 @@ public class AdminMetricsSnapshotService {
 
     /**
      * Điền những ngày trước lần chụp thật đầu tiên, đánh dấu is_estimate.
-     * Chỉ dựng lại được hai chỉ số:
-     * - ứng viên: tài khoản còn tồn tại tạo trước hoặc trong ngày đó (người đã xoá sau
-     *   này không còn đếm được);
+     * Mỗi chỉ số dựng lại từ dấu vết có ngày giờ trong database:
+     * - ứng viên: tài khoản còn tồn tại tạo trước hoặc trong ngày đó (người đã xoá
+     *   sau này không còn đếm được);
+     * - hoàn tất hồ sơ: profiles.onboarding_completed_at (V81 điền từ lần cộng RS
+     *   ONBOARDING_COMPLETED, có từ 17/06/2026); ai không có mốc này thì không đếm;
      * - đã xuất portfolio: SỐ TỐI THIỂU, theo first_exported_at, nếu không có thì
-     *   last_exported_at (lần xuất gần nhất, có thể muộn hơn lần đầu).
-     * Hoàn tất hồ sơ và hoạt động 7 ngày không có dấu thời gian cũ nên để null.
-     * Không ghi đè ngày đã có dòng, nên chạy lại nhiều lần vẫn an toàn.
+     *   last_exported_at (lần xuất gần nhất, có thể muộn hơn lần đầu);
+     * - hoạt động 7 ngày: quest DAILY_LOGIN trong daily_quest_progress, cùng sự kiện
+     *   với last_active_date (GamificationService.ping). Chỉ điền ngày có đủ 7 ngày
+     *   dữ liệu quest phía trước; trước đó để null.
+     * Chạy mỗi lần khởi động và GHI ĐÈ các dòng ước tính (không đụng dòng chụp thật),
+     * nên khi cách tính đổi thì số cũ được tính lại.
      */
     void backfillEstimates() {
         try {
             int rows = jdbc.update("""
                     with cand as (
-                        select (u.created_at at time zone 'Asia/Ho_Chi_Minh')::date as created_d,
+                        select p.id as profile_id,
+                               (u.created_at at time zone 'Asia/Ho_Chi_Minh')::date as created_d,
+                               (p.onboarding_completed_at at time zone 'Asia/Ho_Chi_Minh')::date as onboarded_d,
                                (coalesce(p.first_exported_at, p.last_exported_at)
                                     at time zone 'Asia/Ho_Chi_Minh')::date as exported_d,
                                coalesce(p.export_count, 0) > 0 and p.last_exported_at is not null as exported
                         from app_users u
                         left join profiles p on p.user_id = u.id
                         where %1$s and %2$s
+                    ),
+                    visits as (
+                        select distinct q.profile_id, q.quest_date as d
+                        from daily_quest_progress q
+                        join cand on cand.profile_id = q.profile_id
+                        where q.quest_key = 'DAILY_LOGIN' and q.completed_at is not null
                     ),
                     first_real as (
                         select min(metric_date) as d from admin_daily_metrics where not is_estimate
@@ -106,17 +119,36 @@ public class AdminMetricsSnapshotService {
                                    (select min(created_d) from cand),
                                    (select d from first_real) - 1,
                                    interval '1 day')::date as d
+                    ),
+                    base as (
+                        select days.d,
+                               count(*) filter (where cand.created_d <= days.d) as candidates,
+                               count(*) filter (where cand.onboarded_d <= days.d) as onboarded,
+                               count(*) filter (where cand.exported and cand.exported_d <= days.d) as exported
+                        from days cross join cand
+                        group by days.d
+                    ),
+                    active as (
+                        select days.d, count(distinct v.profile_id) as active_7d
+                        from days
+                        left join visits v on v.d between days.d - 6 and days.d
+                        group by days.d
                     )
-                    insert into admin_daily_metrics (metric_date, candidates, exported, is_estimate)
-                    select days.d,
-                           count(*) filter (where cand.created_d <= days.d),
-                           count(*) filter (where cand.exported and cand.exported_d <= days.d),
-                           true
-                    from days cross join cand
-                    group by days.d
-                    on conflict (metric_date) do nothing
+                    insert into admin_daily_metrics
+                        (metric_date, candidates, onboarded, exported, active_7d, is_estimate, captured_at)
+                    select base.d, base.candidates, base.onboarded, base.exported,
+                           case when base.d - 6 >= (select min(d) from visits) then active.active_7d end,
+                           true, now()
+                    from base join active on active.d = base.d
+                    on conflict (metric_date) do update set
+                        candidates  = excluded.candidates,
+                        onboarded   = excluded.onboarded,
+                        exported    = excluded.exported,
+                        active_7d   = excluded.active_7d,
+                        captured_at = excluded.captured_at
+                    where admin_daily_metrics.is_estimate
                     """.formatted(IS_CANDIDATE, liveUser()), Map.of());
-            if (rows > 0) log.info("Đã điền ước tính lịch sử chỉ số ứng viên cho {} ngày", rows);
+            if (rows > 0) log.info("Đã tính lại ước tính lịch sử chỉ số ứng viên cho {} ngày", rows);
         } catch (Exception e) {
             log.error("Không điền được lịch sử chỉ số ứng viên: {}", e.getMessage(), e);
         }
