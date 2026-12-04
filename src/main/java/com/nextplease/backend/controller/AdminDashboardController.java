@@ -432,7 +432,13 @@ public class AdminDashboardController {
                         order by c.created_at desc nulls last limit 1) as "companyStatus",
                        (select c.company_type from companies c
                         where c.owner_user_id = u.id
-                        order by c.created_at desc nulls last limit 1) as "companyType"
+                        order by c.created_at desc nulls last limit 1) as "companyType",
+                       -- profiles.user_id là unique nên mỗi người tối đa một dòng.
+                       coalesce((select p.onboarding_completed from profiles p
+                                 where p.user_id = u.id), false) as "onboardingCompleted",
+                       -- Cùng quy tắc với ProfileService.isExported.
+                       coalesce((select coalesce(p.export_count, 0) > 0 and p.last_exported_at is not null
+                                 from profiles p where p.user_id = u.id), false) as "portfolioExported"
                 from app_users u
                 where """ + authExistsClause() + " and " + NOT_TEST_ORG_ONLY + """
                 /* Tài khoản đã xoá xuống cuối. KHÔNG loại hẳn: admin vẫn cần
