@@ -41,6 +41,7 @@ public class AdminDashboardController {
     private final com.nextplease.backend.service.AdminFinanceService adminFinanceService;
     private final com.nextplease.backend.service.AnalyticsService analyticsService;
     private final com.nextplease.backend.service.AdminSystemService adminSystemService;
+    private final com.nextplease.backend.service.AdminMetricsSnapshotService adminMetricsSnapshotService;
 
     public AdminDashboardController(
             CurrentUserService currentUserService,
@@ -50,7 +51,8 @@ public class AdminDashboardController {
             com.nextplease.backend.service.NotificationService notificationService,
             com.nextplease.backend.service.AdminFinanceService adminFinanceService,
             com.nextplease.backend.service.AnalyticsService analyticsService,
-            com.nextplease.backend.service.AdminSystemService adminSystemService
+            com.nextplease.backend.service.AdminSystemService adminSystemService,
+            com.nextplease.backend.service.AdminMetricsSnapshotService adminMetricsSnapshotService
     ) {
         this.currentUserService = currentUserService;
         this.jdbcTemplate = jdbcTemplate;
@@ -60,6 +62,7 @@ public class AdminDashboardController {
         this.adminFinanceService = adminFinanceService;
         this.analyticsService = analyticsService;
         this.adminSystemService = adminSystemService;
+        this.adminMetricsSnapshotService = adminMetricsSnapshotService;
     }
 
     /** Notify the post owner about an admin moderation decision (fail-soft). */
@@ -105,7 +108,7 @@ public class AdminDashboardController {
        Kiểu 3 chỉ phát hiện được bằng cách đọc chéo sang schema `auth` của
        Supabase. Người đó không còn đăng nhập được nữa, nên để họ nằm trong
        danh sách và trong các con số thống kê là sai — admin sẽ đếm nhầm. */
-    private static final String LIVE_USER = "u.status <> 'DELETED' and u.deleted_at is null";
+    public static final String LIVE_USER = "u.status <> 'DELETED' and u.deleted_at is null";
 
     /* supabase_user_id NULL = tài khoản seed bằng script, chưa từng gắn Auth.
        Không phải mồ côi, nên vẫn tính là còn tồn tại. */
@@ -118,7 +121,7 @@ public class AdminDashboardController {
             "not (exists (select 1 from companies tc where tc.owner_user_id = u.id and tc.is_test)"
             + " and not exists (select 1 from user_roles tr where tr.user_id = u.id and tr.role_code like 'candidate%'))";
 
-    private static final String AUTH_EXISTS =
+    public static final String AUTH_EXISTS =
             "(u.supabase_user_id is null"
             + " or exists (select 1 from auth.users a where a.id = u.supabase_user_id))";
 
@@ -156,6 +159,13 @@ public class AdminDashboardController {
     /** Vế WHERE loại mọi tài khoản đã xoá, kể cả xoá thẳng bên Supabase Auth. */
     private String liveUser() {
         return canReadAuthSchema() ? LIVE_USER + " and " + AUTH_EXISTS : LIVE_USER;
+    }
+
+    /** GET /api/v1/admin/dashboard/metrics-history — số liệu ứng viên theo từng ngày (AdminMetricsSnapshotService). */
+    @GetMapping("/metrics-history")
+    public ApiResponse<List<Map<String, Object>>> getMetricsHistory() {
+        requireAdmin();
+        return ApiResponse.success(adminMetricsSnapshotService.history());
     }
 
     @GetMapping("/stats")
