@@ -438,7 +438,11 @@ public class AdminDashboardController {
                                  where p.user_id = u.id), false) as "onboardingCompleted",
                        -- Cùng quy tắc với ProfileService.isExported.
                        coalesce((select coalesce(p.export_count, 0) > 0 and p.last_exported_at is not null
-                                 from profiles p where p.user_id = u.id), false) as "portfolioExported"
+                                 from profiles p where p.user_id = u.id), false) as "portfolioExported",
+                       -- Ngày ứng viên mở dashboard gần nhất (GamificationService.ping); 'YYYY-MM-DD' theo giờ VN.
+                       -- app_users.last_login_at không được ghi ở đâu nên không dùng.
+                       (select to_char(p.last_active_date, 'YYYY-MM-DD') from profiles p
+                         where p.user_id = u.id) as "lastActiveDate"
                 from app_users u
                 where """ + authExistsClause() + " and " + NOT_TEST_ORG_ONLY + """
                 /* Tài khoản đã xoá xuống cuối. KHÔNG loại hẳn: admin vẫn cần
